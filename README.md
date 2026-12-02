@@ -15,6 +15,7 @@ A mobile invoicing app for creating, previewing, and sending PDF invoices. Your 
 - Business profile, logo, GST, payment notes, and Alberta GST 5% by default
 - Clients and reusable items
 - Auto-numbered invoices and estimates, tax, and discounts
+- Optional units on line items (qty 8.25 h, rate $75.00/h) in the preview and PDF
 - Invoice preview and PDF sharing via Mail, Messages, or WhatsApp
 - JSON backup export and import in Settings
 - Import line items from a link or code (Import lines, or a `#import=…` link)

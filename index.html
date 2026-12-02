@@ -386,11 +386,13 @@ label.fld > span, .fld-label {
 .line-top { display: flex; gap: 8px; align-items: flex-start; }
 .line-top textarea, .line-top input { min-height: 0; }
 .line .desc { flex: 1; min-height: 44px; }
-.line-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 8px; }
+.line-grid { display: grid; grid-template-columns: 1fr 0.72fr 1fr auto; gap: 8px; margin-top: 8px; align-items: end; }
+.line-grid .unit-fld input { min-width: 0; }
 .line-amt {
   display: flex; align-items: flex-end; justify-content: flex-end;
   font-weight: 700; font-variant-numeric: tabular-nums;
   padding-bottom: 10px;
+  min-width: 72px;
 }
 .line-remove { color: var(--red); width: 36px; height: 36px; flex: 0 0 auto; }
 .totals-box { margin-top: 4px; }
@@ -452,7 +454,10 @@ label.fld > span, .fld-label {
 }
 .inv-billto .name { font-weight: 750; font-size: 14px; }
 .inv-billto .meta { color: #5c5854; font-size: 12px; white-space: pre-line; }
-.inv-items { width: 100%; border-collapse: collapse; margin-top: 20px; }
+.inv-items { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 20px; }
+.inv-items col.col-qty { width: 16%; }
+.inv-items col.col-rate { width: 23%; }
+.inv-items col.col-amt { width: 23%; }
 .inv-items th {
   background: #1C6B4A;
   color: #fff;
@@ -460,15 +465,18 @@ label.fld > span, .fld-label {
   font-size: 11px;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  padding: 8px 8px;
+  padding: 8px 6px;
 }
-.inv-items th:first-child { text-align: left; border-radius: 4px 0 0 0; }
+.inv-items th:first-child { text-align: left; border-radius: 4px 0 0 0; padding-left: 8px; }
 .inv-items th:nth-child(2),
 .inv-items th:nth-child(3),
 .inv-items th:nth-child(4) { text-align: right; }
-.inv-items th:last-child { border-radius: 0 4px 0 0; }
-.inv-items td { padding: 8px; border-bottom: 1px solid #e8e6e1; font-size: 12.5px; vertical-align: top; }
-.inv-items td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inv-items th:last-child { border-radius: 0 4px 0 0; padding-right: 8px; }
+.inv-items td { padding: 8px 6px; border-bottom: 1px solid #e8e6e1; font-size: 12.5px; vertical-align: top; overflow-wrap: anywhere; word-break: break-word; }
+.inv-items td:first-child { padding-left: 8px; }
+.inv-items td:last-child { padding-right: 8px; }
+.inv-items td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: normal; hyphens: none; overflow-wrap: anywhere; }
+.inv-items td.amt { white-space: nowrap; overflow-wrap: normal; word-break: normal; }
 .inv-bottom { display: flex; gap: 16px; margin-top: 18px; align-items: flex-start; }
 .inv-notes { flex: 1; min-width: 0; font-size: 12px; color: #5c5854; }
 .inv-notes .body { white-space: pre-line; margin-top: 4px; color: #1a1a1a; }
@@ -689,6 +697,16 @@ label.fld > span, .fld-label {
     max-width: 230px;
     margin-left: auto;
   }
+  #preview-wrap .inv-items th,
+  #preview-wrap .inv-items td { padding: 7px 4px; font-size: 11.5px; }
+  #preview-wrap .inv-items th { font-size: 10px; letter-spacing: 0.03em; }
+  #preview-wrap .inv-items th:first-child,
+  #preview-wrap .inv-items td:first-child { padding-left: 6px; }
+  #preview-wrap .inv-items th:last-child,
+  #preview-wrap .inv-items td:last-child { padding-right: 6px; }
+  #preview-wrap .inv-items col.col-qty { width: 17%; }
+  #preview-wrap .inv-items col.col-rate { width: 24%; }
+  #preview-wrap .inv-items col.col-amt { width: 24%; }
 }
 @media (min-width: 700px) {
   .inv-paper { padding: 36px 34px 32px; }
@@ -702,6 +720,15 @@ label.fld > span, .fld-label {
   <div id="toast" role="status" aria-live="polite"></div>
   <div id="busy" hidden><div class="busy-card">Preparing PDF…</div></div>
   <div id="pdf-root" aria-hidden="true"></div>
+  <datalist id="unit-choices">
+    <option value="h"></option>
+    <option value="pcs"></option>
+    <option value="ea"></option>
+    <option value="days"></option>
+    <option value="m"></option>
+    <option value="km"></option>
+    <option value="kg"></option>
+  </datalist>
   <script>
 
 (function () {
@@ -812,6 +839,29 @@ label.fld > span, .fld-label {
     var qty = Number(line.qty) || 0;
     var rate = Number(line.rate) || 0;
     return Math.round(qty * rate * 100) / 100;
+  }
+
+  function lineUnit(line) {
+    return String((line && line.unit) || '').trim();
+  }
+
+  function rateUnitSuffix(unit) {
+    var u = String(unit || '').trim();
+    if (!u) return '';
+    var key = u.toLowerCase();
+    if (key === 'pcs' || key === 'pieces') return '/pc';
+    if (key === 'pc') return '/pc';
+    return '/' + u;
+  }
+
+  function formatQty(line) {
+    var q = line && line.qty != null && line.qty !== '' ? line.qty : '';
+    var u = lineUnit(line);
+    return u ? (String(q) + ' ' + u) : String(q);
+  }
+
+  function formatRate(line) {
+    return money(line && line.rate) + rateUnitSuffix(line && line.unit);
   }
 
   function compute(doc) {
@@ -1167,7 +1217,10 @@ label.fld > span, .fld-label {
       if (!desc && !qty && !rate) return;
       if (!isFinite(qty)) qty = 1;
       if (!isFinite(rate)) rate = 0;
-      lines.push({ description: desc, qty: qty, rate: rate });
+      var unit = String(l.unit != null ? l.unit : '').trim();
+      var row = { description: desc, qty: qty, rate: rate };
+      if (unit) row.unit = unit;
+      lines.push(row);
     });
     if (!lines.length) return { error: 'This import has no line items.' };
     return { invoice: number, mode: mode, lines: lines };
@@ -1213,7 +1266,9 @@ label.fld > span, .fld-label {
     var doc = preview.doc;
     if (!doc || !preview.payload) return false;
     var mapped = preview.payload.lines.map(function (l) {
-      return { id: uid(), description: l.description, qty: l.qty, rate: l.rate };
+      var row = { id: uid(), description: l.description, qty: l.qty, rate: l.rate };
+      if (lineUnit(l)) row.unit = lineUnit(l);
+      return row;
     });
     if (preview.payload.mode === 'append') {
       var keep = (doc.lines || []).filter(function (l) {
@@ -1324,7 +1379,9 @@ label.fld > span, .fld-label {
     created.billTo = JSON.parse(JSON.stringify(est.billTo || {}));
     created.clientId = est.clientId || '';
     created.lines = (est.lines || []).map(function (l) {
-      return { id: uid(), description: l.description, qty: l.qty, rate: l.rate };
+      var row = { id: uid(), description: l.description, qty: l.qty, rate: l.rate };
+      if (lineUnit(l)) row.unit = lineUnit(l);
+      return row;
     });
     if (!created.lines.length) created.lines = [{ id: uid(), description: '', qty: 1, rate: 0 }];
     created.discountType = est.discountType;
@@ -1544,7 +1601,7 @@ label.fld > span, .fld-label {
     list.forEach(function (it) {
       html += '<button class="card item-row" data-act="edit-item" data-id="' + it.id + '"><div>' +
         '<div class="num">' + esc(it.description || 'Untitled') + '</div></div>' +
-        '<div class="rate">' + esc(money(it.rate)) + '</div></button>';
+        '<div class="rate">' + esc(formatRate(it)) + '</div></button>';
     });
     html += '</div>';
     return html;
@@ -1659,6 +1716,7 @@ label.fld > span, .fld-label {
         '</div>' +
         '<div class="line-grid">' +
           '<label class="fld"><span>Qty</span><input type="number" inputmode="decimal" data-line-field="qty" value="' + esc(l.qty) + '"></label>' +
+          '<label class="fld unit-fld"><span>Unit</span><input data-line-field="unit" list="unit-choices" value="' + esc(l.unit || '') + '" placeholder="—" autocomplete="off" autocapitalize="off" spellcheck="false"></label>' +
           '<label class="fld"><span>Rate</span><input type="number" inputmode="decimal" data-line-field="rate" value="' + esc(l.rate) + '"></label>' +
           '<div class="line-amt">' + esc(money(lineAmount(l))) + '</div>' +
         '</div></div>';
@@ -1738,9 +1796,9 @@ label.fld > span, .fld-label {
     var billMeta = [bt.address, bt.email, bt.phone].filter(Boolean).join('\n');
     var rows = visibleLines(doc).map(function (l) {
       return '<tr><td>' + esc(l.description || '') + '</td>' +
-        '<td class="num">' + esc(l.qty) + '</td>' +
-        '<td class="num">' + esc(money(l.rate)) + '</td>' +
-        '<td class="num">' + esc(money(lineAmount(l))) + '</td></tr>';
+        '<td class="num">' + esc(formatQty(l)) + '</td>' +
+        '<td class="num">' + esc(formatRate(l)) + '</td>' +
+        '<td class="num amt">' + esc(money(lineAmount(l))) + '</td></tr>';
     }).join('');
     if (!rows) rows = '<tr><td colspan="4" style="color:#8a8580">No items yet</td></tr>';
     var stamp = '';
@@ -1767,7 +1825,8 @@ label.fld > span, .fld-label {
         '<div class="name">' + esc(bt.name || '—') + '</div>' +
         (billMeta ? '<div class="meta">' + esc(billMeta) + '</div>' : '') +
       '</div>' +
-      '<table class="inv-items"><thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead>' +
+      '<table class="inv-items"><colgroup><col class="col-desc"><col class="col-qty"><col class="col-rate"><col class="col-amt"></colgroup>' +
+      '<thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead>' +
       '<tbody>' + rows + '</tbody></table>' +
       '<div class="inv-bottom"><div class="inv-notes">' + notes + pay + '</div>' +
         '<div class="inv-totals">' +
@@ -1866,7 +1925,7 @@ label.fld > span, .fld-label {
       inner = '<h2>Saved items</h2>' +
         (state.items.length ? state.items.map(function (it) {
           return '<button class="picker-row" data-act="use-item" data-id="' + it.id + '"><div class="num">' + esc(it.description) +
-            '</div><div class="sub">' + esc(money(it.rate)) + '</div></button>';
+            '</div><div class="sub">' + esc(formatRate(it)) + '</div></button>';
         }).join('') : '<p class="hint">No saved items yet. Add some in the Items tab.</p>');
     } else if (sh.type === 'client-form') {
       var c = sh.client || { name: '', email: '', phone: '', address: '' };
@@ -1878,10 +1937,13 @@ label.fld > span, .fld-label {
         '<button class="btn block" data-act="save-client" style="margin-bottom:8px">Save</button>' +
         (c.id ? '<button class="btn danger block" data-act="ask-delete-client">Delete client</button>' : '');
     } else if (sh.type === 'item-form') {
-      var it = sh.item || { description: '', rate: 0 };
+      var it = sh.item || { description: '', rate: 0, unit: '' };
       inner = '<h2>' + (it.id ? 'Edit item' : 'New item') + '</h2>' +
         field('Description', 'sheet.item.description', it.description, 'text') +
-        field('Rate', 'sheet.item.rate', it.rate, 'number') +
+        '<div class="row-2">' +
+          field('Rate', 'sheet.item.rate', it.rate, 'number') +
+          '<label class="fld unit-fld"><span>Unit (optional)</span><input data-bind="sheet.item.unit" list="unit-choices" value="' + esc(it.unit || '') + '" placeholder="h, pcs, …" autocomplete="off" autocapitalize="off" spellcheck="false"></label>' +
+        '</div>' +
         '<button class="btn block" data-act="save-item" style="margin-bottom:8px">Save</button>' +
         (it.id ? '<button class="btn danger block" data-act="ask-delete-item">Delete item</button>' : '');
     } else if (sh.type === 'mark-paid') {
@@ -1909,7 +1971,7 @@ label.fld > span, .fld-label {
       var taxLabel = (doc.taxLabel || state.settings.taxLabel || 'GST') + ' (' + totals.rate + '%)';
       var lineHtml = (payload.lines || []).map(function (l, i) {
         return '<div class="import-line"><div class="desc">' + (i + 1) + '. ' + esc(l.description || '') + '</div>' +
-          '<div class="meta">' + esc(l.qty) + ' × ' + esc(money(l.rate)) + ' = ' + esc(money(lineAmount(l))) + '</div></div>';
+          '<div class="meta">' + esc(formatQty(l)) + ' × ' + esc(formatRate(l)) + ' = ' + esc(money(lineAmount(l))) + '</div></div>';
       }).join('');
       var intro = isReplace
         ? ('This will replace the ' + (pv.existingCount || 0) + ' line' + (pv.existingCount === 1 ? '' : 's') + ' already on ' + (doc.number || '') + '.')
@@ -2142,7 +2204,7 @@ label.fld > span, .fld-label {
     if (ui.tab === 'clients') {
       openSheet('client-form', { client: { name: '', email: '', phone: '', address: '' } });
     } else if (ui.tab === 'items') {
-      openSheet('item-form', { item: { description: '', rate: 0 } });
+      openSheet('item-form', { item: { description: '', rate: 0, unit: '' } });
     } else {
       openSheet('new-type');
     }
@@ -2212,8 +2274,12 @@ label.fld > span, .fld-label {
           empty.description = item.description;
           empty.qty = empty.qty || 1;
           empty.rate = item.rate;
+          if (lineUnit(item)) empty.unit = lineUnit(item);
+          else delete empty.unit;
         } else {
-          d3.lines.push({ id: uid(), description: item.description, qty: 1, rate: item.rate });
+          var added = { id: uid(), description: item.description, qty: 1, rate: item.rate };
+          if (lineUnit(item)) added.unit = lineUnit(item);
+          d3.lines.push(added);
         }
         save();
       }
@@ -2275,6 +2341,8 @@ label.fld > span, .fld-label {
       var si = ui.sheet && ui.sheet.item;
       if (!si || !String(si.description || '').trim()) { toast('Please enter a description'); return; }
       si.rate = Number(si.rate) || 0;
+      si.unit = String(si.unit || '').trim();
+      if (!si.unit) delete si.unit;
       if (si.id) {
         var exi = state.items.find(function (x) { return x.id === si.id; });
         if (exi) Object.assign(exi, si);
@@ -2512,7 +2580,11 @@ label.fld > span, .fld-label {
       if (!line) return;
       var key = t.getAttribute('data-line-field');
       if (key === 'qty' || key === 'rate') line[key] = t.value === '' ? '' : Number(t.value);
-      else line[key] = t.value;
+      else if (key === 'unit') {
+        var unit = t.value;
+        if (String(unit).trim()) line.unit = unit;
+        else delete line.unit;
+      } else line[key] = t.value;
       doc.updatedAt = new Date().toISOString();
       save();
       updateTotalsUI(doc);
@@ -2603,7 +2675,10 @@ label.fld > span, .fld-label {
     applyLineImport: applyLineImport,
     openLineImportFromText: openLineImportFromText,
     findDocByNumber: findDocByNumber,
-    extractImportCode: extractImportCode
+    extractImportCode: extractImportCode,
+    formatQty: formatQty,
+    formatRate: formatRate,
+    rateUnitSuffix: rateUnitSuffix
   };
 })();
 
