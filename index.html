@@ -445,6 +445,26 @@ label.fld > span, .fld-label {
 .inv-num { font-weight: 750; margin: 6px 0 8px; font-size: 14px; }
 .inv-dates { color: #5c5854; font-size: 12px; line-height: 1.5; }
 .inv-billto { margin-top: 22px; }
+.inv-billrow {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 22px;
+}
+.inv-billrow .inv-billto { margin-top: 0; min-width: 0; flex: 1; }
+.inv-po {
+  text-align: right;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 46%;
+}
+.inv-po-value {
+  font-weight: 750;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .inv-label {
   font-size: 10px;
   font-weight: 750;
@@ -542,7 +562,8 @@ label.fld > span, .fld-label {
 #pdf-root .inv-title { font-size: 32px; }
 #pdf-root .inv-num { font-size: 16px; }
 #pdf-root .inv-dates, #pdf-root .inv-billto .meta { font-size: 13px; }
-#pdf-root .inv-billto .name { font-size: 16px; }
+#pdf-root .inv-billto .name,
+#pdf-root .inv-po-value { font-size: 16px; }
 #pdf-root .inv-items th { font-size: 12px; padding: 10px 12px; }
 #pdf-root .inv-items td { font-size: 13.5px; padding: 10px 12px; }
 #pdf-root .inv-totals { width: 260px; font-size: 14px; }
@@ -707,6 +728,9 @@ label.fld > span, .fld-label {
   #preview-wrap .inv-items col.col-qty { width: 17%; }
   #preview-wrap .inv-items col.col-rate { width: 24%; }
   #preview-wrap .inv-items col.col-amt { width: 24%; }
+  #preview-wrap .inv-billrow { gap: 10px; }
+  #preview-wrap .inv-po { max-width: 42%; }
+  #preview-wrap .inv-po-value { font-size: 13px; }
 }
 @media (min-width: 700px) {
   .inv-paper { padding: 36px 34px 32px; }
@@ -1223,7 +1247,10 @@ label.fld > span, .fld-label {
       lines.push(row);
     });
     if (!lines.length) return { error: 'This import has no line items.' };
-    return { invoice: number, mode: mode, lines: lines };
+    var parsed = { invoice: number, mode: mode, lines: lines };
+    var po = String(json.po != null ? json.po : (json.poNumber || '')).trim();
+    if (po) parsed.po = po;
+    return parsed;
   }
 
   function findDocByNumber(number) {
@@ -1279,6 +1306,7 @@ label.fld > span, .fld-label {
       doc.lines = mapped;
     }
     if (!doc.lines.length) doc.lines = [{ id: uid(), description: '', qty: 1, rate: 0 }];
+    if (preview.payload.po) doc.po = preview.payload.po;
     pushHistory(doc, preview.payload.mode === 'append' ? 'Added lines from import' : 'Replaced lines from import');
     save();
     return true;
@@ -1343,6 +1371,7 @@ label.fld > span, .fld-label {
       taxRate: state.settings.taxRate,
       taxLabel: state.settings.taxLabel || 'GST',
       notes: '',
+      po: '',
       status: 'draft',
       paidDate: '',
       createdAt: new Date().toISOString(),
@@ -1389,6 +1418,7 @@ label.fld > span, .fld-label {
     created.taxRate = est.taxRate;
     created.taxLabel = est.taxLabel;
     created.notes = est.notes;
+    if (String(est.po || '').trim()) created.po = String(est.po).trim();
     created.history = [
       { at: created.createdAt, action: 'Converted from estimate ' + est.number }
     ];
@@ -1453,7 +1483,8 @@ label.fld > span, .fld-label {
       }
       if (!q) return true;
       var name = (d.billTo && d.billTo.name) || '';
-      return (d.number + ' ' + name + ' ' + (d.notes || '')).toLowerCase().indexOf(q) !== -1;
+      var hay = d.number + ' ' + name + ' ' + (d.notes || '') + ' ' + (d.po || '');
+      return hay.toLowerCase().indexOf(q) !== -1;
     });
   }
 
@@ -1541,7 +1572,7 @@ label.fld > span, .fld-label {
       html += '<button class="card doc-card" data-act="open-doc" data-id="' + d.id + '">' +
         '<div><div class="num">' + esc(d.number) + '</div>' +
         '<div class="who">' + esc((d.billTo && d.billTo.name) || 'No client') + '</div>' +
-        '<div class="meta">' + esc(fmtDate(d.date) + paidBit) + '</div>' +
+        '<div class="meta">' + esc(fmtDate(d.date) + paidBit) + (d.po && String(d.po).trim() ? ' · P.O. ' + esc(String(d.po).trim()) : '') + '</div>' +
         '<span class="badge ' + st + '">' + statusLabel(st) + '</span></div>' +
         '<div class="amt">' + esc(money(t.total)) + '</div></button>';
     });
@@ -1728,8 +1759,9 @@ label.fld > span, .fld-label {
       '<div class="row-2">' + field('Phone', 'doc.billTo.phone', bt.phone, 'tel') + '</div>' +
       field('Address', 'doc.billTo.address', bt.address, 'textarea') +
       '</div>' +
-      '<div class="form-card"><h3>Date</h3>' +
+      '<div class="form-card"><h3>Invoice details</h3>' +
       field('Invoice date', 'doc.date', doc.date, 'date') +
+      field('P.O. #', 'doc.po', doc.po || '', 'text') +
       '</div>' +
       '<div class="form-card"><h3>Items</h3>' + lines +
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
@@ -1821,9 +1853,13 @@ label.fld > span, .fld-label {
         '<div class="inv-dates">Date: ' + esc(fmtDate(doc.date)) +
         (st === 'paid' && doc.paidDate ? '<br>Paid: ' + esc(fmtDate(doc.paidDate)) : '') +
         '</div></div></div>' +
-      '<div class="inv-billto"><div class="inv-label">BILL TO</div>' +
+      '<div class="inv-billrow"><div class="inv-billto"><div class="inv-label">BILL TO</div>' +
         '<div class="name">' + esc(bt.name || '—') + '</div>' +
         (billMeta ? '<div class="meta">' + esc(billMeta) + '</div>' : '') +
+      '</div>' +
+      (String(doc.po || '').trim()
+        ? '<div class="inv-po"><div class="inv-label">P.O. #</div><div class="inv-po-value">' + esc(String(doc.po).trim()) + '</div></div>'
+        : '') +
       '</div>' +
       '<table class="inv-items"><colgroup><col class="col-desc"><col class="col-qty"><col class="col-rate"><col class="col-amt"></colgroup>' +
       '<thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead>' +
@@ -1977,6 +2013,7 @@ label.fld > span, .fld-label {
         ? ('This will replace the ' + (pv.existingCount || 0) + ' line' + (pv.existingCount === 1 ? '' : 's') + ' already on ' + (doc.number || '') + '.')
         : ('This will add ' + (payload.lines || []).length + ' line' + ((payload.lines || []).length === 1 ? '' : 's') + ' to ' + (doc.number || '') + '.');
       if (isReplace && !pv.existingCount) intro = 'This will add these lines to ' + (doc.number || '') + '.';
+      if (payload.po) intro += ' P.O. # will be set to ' + payload.po + '.';
       inner = '<h2>' + (isReplace ? 'Replace lines on ' : 'Add lines to ') + esc(doc.number || '') + '</h2>' +
         '<p class="hint" style="margin-top:0">' + esc(intro) + ' Tax stays at ' + esc((doc.taxLabel || state.settings.taxLabel || 'GST') + ' ' + totals.rate + '%.') + ' Nothing is saved until you confirm.</p>' +
         lineHtml +
