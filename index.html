@@ -819,7 +819,6 @@ label.fld > span, .fld-label {
 
   function effectiveStatus(doc) {
     if (doc.status === 'paid' || doc.status === 'converted') return doc.status;
-    if (doc.type !== 'estimate' && doc.dueDate && doc.dueDate < todayISO() && doc.status !== 'paid') return 'overdue';
     return doc.status || 'draft';
   }
 
@@ -973,9 +972,6 @@ label.fld > span, .fld-label {
 
   function import2026History() {
     var prefix = state.settings.invoicePrefix || 'INV';
-    var dueDays = Number(state.settings.defaultDueDays);
-    if (!isFinite(dueDays) || dueDays < 0) dueDays = 30;
-
     var clients = ensureImportClients();
 
     var already = {};
@@ -1020,15 +1016,15 @@ label.fld > span, .fld-label {
       var importId = 'invoice-simple-2026-' + row.orig;
       if (already[importId]) return;
       var origLabel = 'INV' + String(row.orig).padStart(4, '0');
-      var date, dueDate, paidDate, status;
+      var date, paidDate, status;
       if (row.kind === 'paid') {
         date = row.on;
         paidDate = row.on;
-        dueDate = row.on;
         status = 'paid';
       } else {
-        dueDate = row.on;
-        date = addDays(dueDate, -dueDays);
+        // Issue date was not recorded in Invoice Simple; keep the original
+        // 30-day lookback so re-imported rows stay consistent with first import.
+        date = addDays(row.on, -30);
         paidDate = '';
         status = 'sent';
       }
@@ -1039,7 +1035,7 @@ label.fld > span, .fld-label {
         type: 'invoice',
         number: formatNumber(prefix, i + 1),
         date: date,
-        dueDate: dueDate,
+        dueDate: '',
         clientId: client.id,
         billTo: {
           name: client.name,
@@ -1130,13 +1126,12 @@ label.fld > span, .fld-label {
   function newDoc(type) {
 
     var date = todayISO();
-    var due = addDays(date, state.settings.defaultDueDays || 30);
     var doc = {
       id: uid(),
       type: type === 'estimate' ? 'estimate' : 'invoice',
       number: nextNumber(type),
       date: date,
-      dueDate: due,
+      dueDate: '',
       clientId: '',
       billTo: { name: '', email: '', phone: '', address: '' },
       lines: [{ id: uid(), description: '', qty: 1, rate: 0 }],
@@ -1161,7 +1156,7 @@ label.fld > span, .fld-label {
     copy.id = uid();
     copy.number = nextNumber(doc.type);
     copy.date = todayISO();
-    copy.dueDate = addDays(copy.date, state.settings.defaultDueDays || 30);
+    copy.dueDate = '';
     copy.status = 'draft';
     copy.paidDate = '';
     copy.createdAt = new Date().toISOString();
@@ -1334,13 +1329,11 @@ label.fld > span, .fld-label {
     docs.forEach(function (d) {
       var st = effectiveStatus(d);
       var t = compute(d);
-      var due = d.type === 'estimate'
-        ? (d.dueDate ? 'Valid until ' + fmtDate(d.dueDate) : '')
-        : (d.dueDate ? (st === 'paid' && d.paidDate ? 'Paid ' + fmtDate(d.paidDate) : 'Due ' + fmtDate(d.dueDate)) : '');
+      var paidBit = (st === 'paid' && d.paidDate) ? ' · Paid ' + fmtDate(d.paidDate) : '';
       html += '<button class="card doc-card" data-act="open-doc" data-id="' + d.id + '">' +
         '<div><div class="num">' + esc(d.number) + '</div>' +
         '<div class="who">' + esc((d.billTo && d.billTo.name) || 'No client') + '</div>' +
-        '<div class="meta">' + esc(fmtDate(d.date) + (due ? ' · ' + due : '')) + '</div>' +
+        '<div class="meta">' + esc(fmtDate(d.date) + paidBit) + '</div>' +
         '<span class="badge ' + st + '">' + statusLabel(st) + '</span></div>' +
         '<div class="amt">' + esc(money(t.total)) + '</div></button>';
     });
@@ -1431,9 +1424,8 @@ label.fld > span, .fld-label {
         field('Currency', 'settings.currency', s.currency, 'text') +
         '<p class="hint">Alberta GST is 5%. Change the rate if you charge something else.</p>' +
       '</div>' +
-      '<div class="settings-card"><h2>Payments & defaults</h2>' +
+      '<div class="settings-card"><h2>Payments & numbering</h2>' +
         field('Payment instructions', 'settings.paymentNotes', s.paymentNotes, 'textarea') +
-        field('Default due days', 'settings.defaultDueDays', s.defaultDueDays, 'number') +
         '<div class="row-2">' + field('Invoice prefix', 'settings.invoicePrefix', s.invoicePrefix, 'text') +
         field('Next invoice #', 'settings.nextInvoiceNumber', s.nextInvoiceNumber, 'number') + '</div>' +
         '<div class="row-2">' + field('Estimate prefix', 'settings.estimatePrefix', s.estimatePrefix, 'text') +
@@ -1527,10 +1519,9 @@ label.fld > span, .fld-label {
       '<div class="row-2">' + field('Phone', 'doc.billTo.phone', bt.phone, 'tel') + '</div>' +
       field('Address', 'doc.billTo.address', bt.address, 'textarea') +
       '</div>' +
-      '<div class="form-card"><h3>Dates</h3>' +
-      '<div class="row-2">' + field('Date', 'doc.date', doc.date, 'date') +
-        field(doc.type === 'estimate' ? 'Valid until' : 'Due date', 'doc.dueDate', doc.dueDate, 'date') +
-      '</div></div>' +
+      '<div class="form-card"><h3>Date</h3>' +
+      field('Invoice date', 'doc.date', doc.date, 'date') +
+      '</div>' +
       '<div class="form-card"><h3>Items</h3>' + lines +
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
         '<button class="btn secondary small" data-act="add-line">+ Add line</button>' +
@@ -1603,8 +1594,6 @@ label.fld > span, .fld-label {
     if (!rows) rows = '<tr><td colspan="4" style="color:#8a8580">No items yet</td></tr>';
     var stamp = '';
     if (st === 'paid') stamp = '<div class="inv-stamp">PAID</div>';
-    else if (st === 'overdue') stamp = '<div class="inv-stamp overdue">OVERDUE</div>';
-    var dueLbl = doc.type === 'estimate' ? 'Valid until' : 'Due';
     var discRow = t.discount
       ? '<div class="trow"><span>' + (doc.discountType === 'percent' ? 'Discount (' + (Number(doc.discount) || 0) + '%)' : 'Discount') + '</span><span>−' + esc(money(t.discount)) + '</span></div>'
       : '';
@@ -1621,7 +1610,6 @@ label.fld > span, .fld-label {
       '<div class="inv-titleblock"><div class="inv-title">' + kind + '</div>' +
         '<div class="inv-num">#' + esc(doc.number) + '</div>' +
         '<div class="inv-dates">Date: ' + esc(fmtDate(doc.date)) +
-        (doc.dueDate ? '<br>' + dueLbl + ': ' + esc(fmtDate(doc.dueDate)) : '') +
         (st === 'paid' && doc.paidDate ? '<br>Paid: ' + esc(fmtDate(doc.paidDate)) : '') +
         '</div></div></div>' +
       '<div class="inv-billto"><div class="inv-label">BILL TO</div>' +
@@ -1650,7 +1638,6 @@ label.fld > span, .fld-label {
       (doc.type === 'estimate' ? 'ESTIMATE' : 'INVOICE') + ' ' + doc.number,
       state.settings.businessName || '',
       'Amount: ' + money(t.total),
-      doc.dueDate ? ((doc.type === 'estimate' ? 'Valid until: ' : 'Due: ') + fmtDate(doc.dueDate)) : '',
       state.settings.paymentNotes || '',
       state.settings.email ? 'Contact: ' + state.settings.email : ''
     ].filter(Boolean);
@@ -1891,7 +1878,7 @@ label.fld > span, .fld-label {
   }
 
   function markSent(doc) {
-    if (doc.status === 'draft' || effectiveStatus(doc) === 'overdue' || doc.status === 'sent') {
+    if (doc.status === 'draft' || doc.status === 'sent') {
       if (doc.status === 'draft') doc.status = 'sent';
       pushHistory(doc, 'Sent');
       save();
@@ -1934,10 +1921,9 @@ label.fld > span, .fld-label {
         var email = (doc.billTo && doc.billTo.email) || '';
         var subject = encodeURIComponent(title + (biz ? ' — ' + biz : ''));
         var first = (doc.billTo && doc.billTo.name) ? ' ' + doc.billTo.name.split(' ')[0] : '';
-        var due = doc.dueDate ? '\n' + (doc.type === 'estimate' ? 'Valid until: ' : 'Due: ') + fmtDate(doc.dueDate) : '';
         var pay = state.settings.paymentNotes ? '\n\n' + state.settings.paymentNotes : '';
         var body = encodeURIComponent(
-          'Hi' + first + ',\n\nPlease find ' + title + ' attached. If the PDF did not attach automatically, it has been saved to your device — attach ' + filename + ' to this message.\n\nAmount: ' + money(t.total) + due + pay + '\n\nThank you,' + (biz ? '\n' + biz : '')
+          'Hi' + first + ',\n\nPlease find ' + title + ' attached. If the PDF did not attach automatically, it has been saved to your device — attach ' + filename + ' to this message.\n\nAmount: ' + money(t.total) + pay + '\n\nThank you,' + (biz ? '\n' + biz : '')
         );
         window.location.href = 'mailto:' + email + '?subject=' + subject + '&body=' + body;
         markSent(doc);
