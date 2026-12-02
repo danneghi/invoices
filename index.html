@@ -608,6 +608,17 @@ label.fld > span, .fld-label {
 }
 .menu-item:last-child { border-bottom: 0; }
 .menu-item.danger { color: var(--red); }
+.import-line {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.import-line:last-of-type { border-bottom: 0; }
+.import-line .desc { font-weight: 650; }
+.import-line .meta { color: var(--text-dim); font-size: 13px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.import-totals { margin: 8px 0 14px; font-variant-numeric: tabular-nums; }
+.import-totals .trow { display: flex; justify-content: space-between; padding: 3px 0; }
+.import-totals .grand { font-weight: 750; font-size: 17px; border-top: 2px solid var(--text); margin-top: 6px; padding-top: 8px; }
+#import-paste { min-height: 120px; font-size: 15px; }
 #toast {
   position: fixed;
   left: 50%;
@@ -1116,6 +1127,143 @@ label.fld > span, .fld-label {
     });
   }
 
+  function b64urlDecode(s) {
+    var b64 = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  function extractImportCode(raw) {
+    var t = String(raw || '').trim().replace(/^['"]+|['"]+$/g, '');
+    var m = t.match(/#import=([A-Za-z0-9_-]+)/) || t.match(/[?&]import=([A-Za-z0-9_-]+)/);
+    if (m && m[1] !== '2026') return m[1];
+    if (/^[A-Za-z0-9_-]+$/.test(t) && t !== '2026') return t;
+    return '';
+  }
+
+  function parseLineImport(raw) {
+    var code = extractImportCode(raw);
+    if (!code) return { error: 'That did not look like an import link or code. Copy the whole link and try again.' };
+    var json;
+    try {
+      json = JSON.parse(b64urlDecode(code));
+    } catch (err) {
+      return { error: 'That import code could not be read. Copy the whole link and try again.' };
+    }
+    if (!json || typeof json !== 'object') return { error: 'That import code could not be read.' };
+    var number = String(json.invoice || json.number || '').trim();
+    if (!number) return { error: 'This import does not name an invoice.' };
+    var mode = json.mode === 'append' ? 'append' : 'replace';
+    var src = Array.isArray(json.lines) ? json.lines : [];
+    var lines = [];
+    src.forEach(function (l) {
+      l = l || {};
+      var desc = String(l.description != null ? l.description : (l.desc || '')).trim();
+      var qty = Number(l.qty);
+      var rate = Number(l.rate);
+      if (!desc && !qty && !rate) return;
+      if (!isFinite(qty)) qty = 1;
+      if (!isFinite(rate)) rate = 0;
+      lines.push({ description: desc, qty: qty, rate: rate });
+    });
+    if (!lines.length) return { error: 'This import has no line items.' };
+    return { invoice: number, mode: mode, lines: lines };
+  }
+
+  function findDocByNumber(number) {
+    var n = String(number || '').trim().toUpperCase();
+    return (state.docs || []).find(function (d) {
+      return String(d.number || '').trim().toUpperCase() === n;
+    });
+  }
+
+  function previewLineImport(payload) {
+    var doc = findDocByNumber(payload.invoice);
+    if (!doc) {
+      return {
+        error: 'Could not find invoice ' + payload.invoice + ' in this app.',
+        invoice: payload.invoice,
+        payload: payload
+      };
+    }
+    var existing = (doc.lines || []).filter(function (l) {
+      return (l.description && String(l.description).trim()) || lineAmount(l);
+    });
+    var nextLines = payload.mode === 'append' ? existing.concat(payload.lines) : payload.lines.slice();
+    var previewDoc = {
+      lines: nextLines,
+      discount: doc.discount,
+      discountType: doc.discountType,
+      taxRate: doc.taxRate,
+      taxLabel: doc.taxLabel
+    };
+    return {
+      doc: doc,
+      payload: payload,
+      existingCount: existing.length,
+      totals: compute(previewDoc),
+      currentTotals: compute(doc)
+    };
+  }
+
+  function applyLineImport(preview) {
+    var doc = preview.doc;
+    if (!doc || !preview.payload) return false;
+    var mapped = preview.payload.lines.map(function (l) {
+      return { id: uid(), description: l.description, qty: l.qty, rate: l.rate };
+    });
+    if (preview.payload.mode === 'append') {
+      var keep = (doc.lines || []).filter(function (l) {
+        return (l.description && String(l.description).trim()) || lineAmount(l);
+      });
+      doc.lines = keep.concat(mapped);
+    } else {
+      doc.lines = mapped;
+    }
+    if (!doc.lines.length) doc.lines = [{ id: uid(), description: '', qty: 1, rate: 0 }];
+    pushHistory(doc, preview.payload.mode === 'append' ? 'Added lines from import' : 'Replaced lines from import');
+    save();
+    return true;
+  }
+
+  function openLineImportPaste() {
+    openSheet('line-import-paste', { pasteText: '' });
+  }
+
+  function openLineImportFromText(raw) {
+    var parsed = parseLineImport(raw);
+    if (parsed.error) {
+      openSheet('line-import-error', { message: parsed.error, pasteText: raw || '' });
+      return parsed;
+    }
+    var preview = previewLineImport(parsed);
+    if (preview.error) {
+      openSheet('line-import-missing', { invoice: preview.invoice, message: preview.error, raw: raw || '' });
+      return preview;
+    }
+    openSheet('line-import-confirm', { preview: preview });
+    return preview;
+  }
+
+  function maybePromptLineImport() {
+    try {
+      var hash = location.hash || '';
+      var m = hash.match(/#import=([A-Za-z0-9_-]+)/);
+      if (m && m[1] !== '2026') openLineImportFromText(m[1]);
+    } catch (e) {}
+  }
+
+  function clearImportHash() {
+    try {
+      if (/#import=/.test(location.hash || '') && window.history && history.replaceState) {
+        history.replaceState({}, '', location.pathname + location.search);
+      }
+    } catch (e) {}
+  }
+
   function maybePromptImport2026() {
     try {
       var q = new URLSearchParams(location.search || '');
@@ -1212,8 +1360,10 @@ label.fld > span, .fld-label {
   }
 
   function closeSheet() {
+    var kind = ui.sheet && ui.sheet.type;
     ui.sheet = null;
     document.getElementById('sheet-root').innerHTML = '';
+    if (kind === 'line-import-confirm' || kind === 'line-import-error') clearImportHash();
   }
 
   function openSheet(type, extra) {
@@ -1312,7 +1462,8 @@ label.fld > span, .fld-label {
         chip('outstanding', 'Outstanding') + chip('paid', 'Paid') + chip('all', 'All') + chip('estimates', 'Estimates') +
       '</div>' +
       '<div class="search">' + svgSearch() +
-      '<input type="search" placeholder="Search invoices" value="' + esc(ui.search || '') + '" data-role="search" enterkeyhint="search"></div>';
+      '<input type="search" placeholder="Search invoices" value="' + esc(ui.search || '') + '" data-role="search" enterkeyhint="search"></div>' +
+      '<button class="btn secondary block" data-act="import-lines" style="margin-bottom:12px">Import lines</button>';
     if (!state.docs.length) {
       html += '<div class="empty"><h2>No invoices yet</h2><p>Create an invoice, preview it, and send a PDF from your iPhone.</p>' +
         '<button class="btn" data-act="add">New invoice</button></div>';
@@ -1688,10 +1839,12 @@ label.fld > span, .fld-label {
     if (sh.type === 'new-type') {
       inner = '<h2>Create</h2>' +
         '<button class="menu-item" data-act="create-doc" data-type="invoice">New invoice</button>' +
-        '<button class="menu-item" data-act="create-doc" data-type="estimate">New estimate</button>';
+        '<button class="menu-item" data-act="create-doc" data-type="estimate">New estimate</button>' +
+        '<button class="menu-item" data-act="import-lines">Import lines</button>';
     } else if (sh.type === 'doc-menu') {
       var doc = getDoc(ui.editingId);
       inner = '<h2>' + esc(doc ? doc.number : 'Invoice') + '</h2>' +
+        '<button class="menu-item" data-act="import-lines">Import lines</button>' +
         '<button class="menu-item" data-act="duplicate-doc">Duplicate</button>' +
         '<button class="menu-item" data-act="download-pdf">Download PDF</button>' +
         (doc && doc.type === 'estimate' && doc.status !== 'converted' ? '<button class="menu-item" data-act="convert-est">Convert to invoice</button>' : '') +
@@ -1735,6 +1888,44 @@ label.fld > span, .fld-label {
       inner = '<h2>Mark as paid</h2>' +
         field('Date paid', 'sheet.paidDate', sh.paidDate || todayISO(), 'date') +
         '<button class="btn block" data-act="confirm-paid">Save</button>';
+    } else if (sh.type === 'line-import-paste' || sh.type === 'line-import-error') {
+      inner = '<h2>Import lines</h2>' +
+        (sh.type === 'line-import-error' ? '<p class="hint" style="margin-top:0">' + esc(sh.message || '') + '</p>' : '') +
+        '<p class="hint" style="margin-top:0">Paste the link or code you were sent. This only updates an invoice already saved in this app, and nothing changes until you confirm.</p>' +
+        '<label class="fld"><span>Link or code</span><textarea id="import-paste" data-bind="sheet.pasteText" rows="5" placeholder="Paste here">' + esc(sh.pasteText || '') + '</textarea></label>' +
+        '<button class="btn secondary block" data-act="import-lines-clipboard" style="margin-bottom:8px">Paste from clipboard</button>' +
+        '<button class="btn block" data-act="import-lines-continue">Continue</button>';
+    } else if (sh.type === 'line-import-missing') {
+      inner = '<h2>Invoice not found</h2>' +
+        '<p class="hint" style="margin-top:0">' + esc(sh.message || ('Could not find invoice ' + (sh.invoice || '') + ' in this app.')) + '</p>' +
+        '<p class="hint">If you added Invoices to your Home Screen, invoice data lives there — not in Safari. Open the app from your Home Screen, tap Import lines, and paste the same link.</p>' +
+        '<button class="btn block" data-act="import-lines">Paste a different link</button>';
+    } else if (sh.type === 'line-import-confirm') {
+      var pv = sh.preview || {};
+      var doc = pv.doc || {};
+      var payload = pv.payload || {};
+      var totals = pv.totals || compute({ lines: [], taxRate: 0 });
+      var isReplace = payload.mode !== 'append';
+      var taxLabel = (doc.taxLabel || state.settings.taxLabel || 'GST') + ' (' + totals.rate + '%)';
+      var lineHtml = (payload.lines || []).map(function (l, i) {
+        return '<div class="import-line"><div class="desc">' + (i + 1) + '. ' + esc(l.description || '') + '</div>' +
+          '<div class="meta">' + esc(l.qty) + ' × ' + esc(money(l.rate)) + ' = ' + esc(money(lineAmount(l))) + '</div></div>';
+      }).join('');
+      var intro = isReplace
+        ? ('This will replace the ' + (pv.existingCount || 0) + ' line' + (pv.existingCount === 1 ? '' : 's') + ' already on ' + (doc.number || '') + '.')
+        : ('This will add ' + (payload.lines || []).length + ' line' + ((payload.lines || []).length === 1 ? '' : 's') + ' to ' + (doc.number || '') + '.');
+      if (isReplace && !pv.existingCount) intro = 'This will add these lines to ' + (doc.number || '') + '.';
+      inner = '<h2>' + (isReplace ? 'Replace lines on ' : 'Add lines to ') + esc(doc.number || '') + '</h2>' +
+        '<p class="hint" style="margin-top:0">' + esc(intro) + ' Tax stays at ' + esc((doc.taxLabel || state.settings.taxLabel || 'GST') + ' ' + totals.rate + '%.') + ' Nothing is saved until you confirm.</p>' +
+        lineHtml +
+        '<div class="import-totals">' +
+          '<div class="trow"><span>Subtotal</span><span>' + esc(money(totals.subtotal)) + '</span></div>' +
+          (totals.discount ? '<div class="trow"><span>Discount</span><span>−' + esc(money(totals.discount)) + '</span></div>' : '') +
+          (totals.rate ? '<div class="trow"><span>' + esc(taxLabel) + '</span><span>' + esc(money(totals.tax)) + '</span></div>' : '') +
+          '<div class="trow grand"><span>Total</span><span>' + esc(money(totals.total)) + '</span></div>' +
+        '</div>' +
+        '<button class="btn block" data-act="import-lines-apply" style="margin-bottom:8px">' + (isReplace ? 'Replace lines' : 'Add lines') + '</button>' +
+        '<button class="btn secondary block" data-act="close-sheet">Cancel</button>';
     }
     root.innerHTML = '<div class="sheet-backdrop" data-act="backdrop"><div class="sheet" role="dialog" aria-modal="true">' +
       '<div class="sheet-handle"></div>' + inner + '</div></div>';
@@ -1755,6 +1946,7 @@ label.fld > span, .fld-label {
     if (parts[0] === 'sheet' && ui.sheet) {
       var obj = ui.sheet[parts[1]];
       if (parts[1] === 'paidDate') ui.sheet.paidDate = value;
+      else if (parts[1] === 'pasteText') ui.sheet.pasteText = value;
       else if (obj) {
         var k = parts[2];
         obj[k] = k === 'rate' ? (value === '' ? '' : Number(value)) : value;
@@ -2239,6 +2431,48 @@ label.fld > span, .fld-label {
       openImport2026Confirm();
       return;
     }
+    if (act === 'import-lines') {
+      openLineImportPaste();
+      return;
+    }
+    if (act === 'import-lines-continue') {
+      var raw = (ui.sheet && ui.sheet.pasteText) || (document.getElementById('import-paste') && document.getElementById('import-paste').value) || '';
+      openLineImportFromText(raw);
+      return;
+    }
+    if (act === 'import-lines-clipboard') {
+      var pasteBox = document.getElementById('import-paste');
+      var applyClip = function (text) {
+        if (!text) { toast('Nothing on the clipboard. Touch the box and paste.'); return; }
+        if (ui.sheet) ui.sheet.pasteText = text;
+        if (pasteBox) pasteBox.value = text;
+      };
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        navigator.clipboard.readText().then(applyClip).catch(function () {
+          toast('Touch the box below and paste.');
+          if (pasteBox) pasteBox.focus();
+        });
+      } else {
+        toast('Touch the box below and paste.');
+        if (pasteBox) pasteBox.focus();
+      }
+      return;
+    }
+    if (act === 'import-lines-apply') {
+      var preview = ui.sheet && ui.sheet.preview;
+      if (!preview || !preview.doc) { closeSheet(); return; }
+      var number = preview.doc.number;
+      var id = preview.doc.id;
+      if (!applyLineImport(preview)) { toast('Could not update the invoice.'); return; }
+      closeSheet();
+      clearImportHash();
+      ui.tab = 'invoices';
+      ui.editingId = id;
+      ui.editorMode = 'edit';
+      render();
+      toast('Updated ' + number);
+      return;
+    }
   }
 
   function onClick(ev) {
@@ -2341,6 +2575,8 @@ label.fld > span, .fld-label {
   ui = { tab: 'invoices', filter: 'outstanding', editingId: null, editorMode: 'edit', search: '', sheet: null };
   render();
   maybePromptImport2026();
+  maybePromptLineImport();
+  window.addEventListener('hashchange', maybePromptLineImport);
 
   window.__INVOICES_TEST__ = {
     getState: function () { return state; },
@@ -2361,7 +2597,13 @@ label.fld > span, .fld-label {
     openImport2026Confirm: openImport2026Confirm,
     imported2026Totals: imported2026Totals,
     normalizeClientName: normalizeClientName,
-    IMPORT_2026_INVOICES: IMPORT_2026_INVOICES
+    IMPORT_2026_INVOICES: IMPORT_2026_INVOICES,
+    parseLineImport: parseLineImport,
+    previewLineImport: previewLineImport,
+    applyLineImport: applyLineImport,
+    openLineImportFromText: openLineImportFromText,
+    findDocByNumber: findDocByNumber,
+    extractImportCode: extractImportCode
   };
 })();
 

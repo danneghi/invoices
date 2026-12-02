@@ -17,5 +17,6 @@ A mobile invoicing app for creating, previewing, and sending PDF invoices. Your 
 - Auto-numbered invoices and estimates, tax, and discounts
 - Invoice preview and PDF sharing via Mail, Messages, or WhatsApp
 - JSON backup export and import in Settings
+- Import line items from a link or code (Import lines, or a `#import=…` link)
 
 Data is stored in the browser under `invoices-app-v1`. There is no service worker; PDF libraries load from a CDN when you send or download an invoice.
