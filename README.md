@@ -18,6 +18,7 @@ A mobile invoicing app for creating, previewing, and sending PDF invoices. Your 
 - Optional units on line items (qty 8.25 h, rate $75.00/h) in the preview and PDF
 - Optional P.O. # on each invoice, shown on the preview and PDF beside Bill To
 - Invoice preview and PDF sharing via Mail, Messages, or WhatsApp
+- Extra To and CC addresses per client, filled in on send (Open in Mail or Share PDF)
 - JSON backup export and import in Settings
 - Import line items from a link or code (Import lines, or a `#import=…` link)
 
