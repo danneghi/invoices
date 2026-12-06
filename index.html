@@ -2151,9 +2151,10 @@ label.fld > span, .fld-label {
           '<button type="button" class="btn secondary small" data-act="copy-send-cc">Copy CC</button>' +
           (sendBcc.length ? '<button type="button" class="btn secondary small" data-act="copy-send-bcc">Copy BCC</button>' : '') +
           '<button type="button" class="btn secondary small" data-act="copy-send-emails">Copy addresses</button>' +
+          '<button type="button" class="btn secondary small" data-act="copy-send-subject">Copy subject</button>' +
         '</div>' +
         '<button class="btn block" data-act="send-share" style="margin-bottom:8px">Share PDF</button>' +
-        '<p class="hint" style="margin:0 0 12px">Addresses are copied when you tap Share PDF. Paste them into To.</p>' +
+        '<p class="hint" style="margin:0 0 12px">Addresses are copied when you tap Share PDF. Paste them into To. If the subject is wrong, use Copy subject.</p>' +
         '<button class="btn secondary block" data-act="send-mailto">Open in Mail</button>' +
         '<p class="mailto-warn">Open in Mail fills in the addresses, but the PDF is not attached. You must add it yourself.</p>';
     } else if (sh.type === 'mark-paid') {
@@ -2360,7 +2361,8 @@ label.fld > span, .fld-label {
     var pay = state.settings.paymentNotes ? '\n\n' + state.settings.paymentNotes : '';
     var subject = title + (biz ? ' — ' + biz : '');
     var body = 'Hi' + first + ',\n\nPlease find ' + title + ' attached.\n\nAmount: ' + money(t.total) + pay + '\n\nThank you,' + (biz ? '\n' + biz : '');
-    return { kind: kind, title: title, subject: subject, body: body, text: body };
+    var shareText = subject ? (subject + '\n\n' + body) : body;
+    return { kind: kind, title: title, subject: subject, body: body, text: body, shareText: shareText };
   }
 
   function openSendSheet(doc) {
@@ -2470,10 +2472,26 @@ label.fld > span, .fld-label {
     });
   }
 
+  function copySendSubject() {
+    var doc = (ui.sheet && getDoc(ui.sheet.docId)) || getDoc(ui.editingId);
+    if (!doc) {
+      toast('Open an invoice first.');
+      return Promise.resolve(false);
+    }
+    var subject = emailMessageFor(doc, (doc.number || 'invoice') + '.pdf').subject;
+    if (!subject) {
+      toast('No subject to copy.');
+      return Promise.resolve(false);
+    }
+    return copyText(subject);
+  }
+
   function sharePdfFile(file, msg) {
+    var subject = msg.subject || msg.title || '';
+    var shareText = msg.shareText || (subject ? (subject + '\n\n' + (msg.body || msg.text || '')) : (msg.body || msg.text || ''));
     var payloads = [
-      { files: [file], title: msg.subject || msg.title, text: msg.body || msg.text },
-      { files: [file], title: msg.subject || msg.title },
+      { files: [file], title: subject, text: shareText },
+      { files: [file], title: subject },
       { files: [file] }
     ];
     function tryShare(i) {
@@ -2896,6 +2914,12 @@ label.fld > span, .fld-label {
       });
       return;
     }
+    if (act === 'copy-send-subject') {
+      copySendSubject().then(function (ok) {
+        toast(ok ? 'Subject copied. Paste it into the subject line.' : 'Could not copy the subject.');
+      });
+      return;
+    }
     if (act === 'download-pdf') {
       var d9 = getDoc(ui.editingId);
       closeSheet();
@@ -3130,7 +3154,8 @@ label.fld > span, .fld-label {
     openSendSheet: openSendSheet,
     emailMessageFor: emailMessageFor,
     shareFromSheet: shareFromSheet,
-    copySendField: copySendField
+    copySendField: copySendField,
+    copySendSubject: copySendSubject
   };
 })();
 
