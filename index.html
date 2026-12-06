@@ -313,6 +313,9 @@ label.fld > span, .fld-label {
 .email-add { display: flex; gap: 8px; align-items: flex-end; }
 .email-add .fld { flex: 1; min-width: 0; margin-bottom: 0; }
 .email-add .btn { flex: 0 0 auto; height: 44px; padding: 0 14px; }
+.email-copy-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+.email-copy-row .btn { flex: 1 1 auto; min-width: calc(50% - 8px); }
+.mailto-warn { color: var(--text-dim); font-size: 13px; margin: 8px 0 0; }
 .help-steps { margin: 0; padding-left: 18px; color: var(--text-dim); font-size: 14px; }
 .help-steps li { margin: 0 0 6px; }
 
@@ -2130,7 +2133,7 @@ label.fld > span, .fld-label {
       var sendCc = sh.cc || [];
       var sendBcc = sh.bcc || [];
       inner = '<h2>Send ' + esc(sh.number || 'invoice') + '</h2>' +
-        '<p class="hint" style="margin-top:0">Open in Mail fills in every To, CC, and BCC address. The PDF is saved so you can attach it. Share PDF attaches the file, but iPhone cannot pre-fill recipients — addresses are copied so you can paste them.</p>' +
+        '<p class="hint" style="margin-top:0">Share PDF attaches the invoice and copies the To addresses. iPhone cannot fill recipients for you — paste them into To. Use Copy CC if you also have CC addresses.</p>' +
         '<div class="email-section"><div class="fld-label">To</div>' +
           renderEmailRows(sendTo, 'remove-send-email', 'to') +
           renderEmailAdder('sheet.addTo', 'add-send-email', 'to', sh.addTo, 'name@email.com') +
@@ -2143,9 +2146,16 @@ label.fld > span, .fld-label {
           renderEmailRows(sendBcc, 'remove-send-email', 'bcc') +
           renderEmailAdder('sheet.addBcc', 'add-send-email', 'bcc', sh.addBcc, 'bcc@email.com') +
         '</div>' +
-        '<button class="btn block" data-act="send-mailto" style="margin-bottom:8px">Open in Mail</button>' +
-        '<button class="btn secondary block" data-act="send-share" style="margin-bottom:8px">Share PDF</button>' +
-        '<button class="btn secondary block" data-act="copy-send-emails">Copy addresses</button>';
+        '<div class="email-copy-row">' +
+          '<button type="button" class="btn secondary small" data-act="copy-send-to">Copy To</button>' +
+          '<button type="button" class="btn secondary small" data-act="copy-send-cc">Copy CC</button>' +
+          (sendBcc.length ? '<button type="button" class="btn secondary small" data-act="copy-send-bcc">Copy BCC</button>' : '') +
+          '<button type="button" class="btn secondary small" data-act="copy-send-emails">Copy addresses</button>' +
+        '</div>' +
+        '<button class="btn block" data-act="send-share" style="margin-bottom:8px">Share PDF</button>' +
+        '<p class="hint" style="margin:0 0 12px">Addresses are copied when you tap Share PDF. Paste them into To.</p>' +
+        '<button class="btn secondary block" data-act="send-mailto">Open in Mail</button>' +
+        '<p class="mailto-warn">Open in Mail fills in the addresses, but the PDF is not attached. You must add it yourself.</p>';
     } else if (sh.type === 'mark-paid') {
       inner = '<h2>Mark as paid</h2>' +
         field('Date paid', 'sheet.paidDate', sh.paidDate || todayISO(), 'date') +
@@ -2349,9 +2359,8 @@ label.fld > span, .fld-label {
     var first = (doc.billTo && doc.billTo.name) ? ' ' + doc.billTo.name.split(' ')[0] : '';
     var pay = state.settings.paymentNotes ? '\n\n' + state.settings.paymentNotes : '';
     var subject = title + (biz ? ' — ' + biz : '');
-    var body = 'Hi' + first + ',\n\nPlease find ' + title + ' attached. If the PDF did not attach automatically, it has been saved to your device — attach ' + filename + ' to this message.\n\nAmount: ' + money(t.total) + pay + '\n\nThank you,' + (biz ? '\n' + biz : '');
-    var text = title + (biz ? ' from ' + biz : '') + '. Amount: ' + money(t.total) + '.';
-    return { kind: kind, title: title, subject: subject, body: body, text: text };
+    var body = 'Hi' + first + ',\n\nPlease find ' + title + ' attached.\n\nAmount: ' + money(t.total) + pay + '\n\nThank you,' + (biz ? '\n' + biz : '');
+    return { kind: kind, title: title, subject: subject, body: body, text: body };
   }
 
   function openSendSheet(doc) {
@@ -2364,7 +2373,28 @@ label.fld > span, .fld-label {
       bcc: rec.bcc.slice(),
       addTo: '',
       addCc: '',
-      addBcc: ''
+      addBcc: '',
+      pdfBlob: null,
+      pdfName: doc.number + '.pdf'
+    });
+    prepareSendPdf(doc);
+  }
+
+  function prepareSendPdf(doc) {
+    var id = doc.id;
+    showBusy('Preparing PDF…');
+    return makePdf(doc).then(function (blob) {
+      hideBusy();
+      if (ui.sheet && ui.sheet.type === 'send-doc' && ui.sheet.docId === id) {
+        ui.sheet.pdfBlob = blob;
+        ui.sheet.pdfName = doc.number + '.pdf';
+      }
+      return blob;
+    }).catch(function (err) {
+      hideBusy();
+      console.error(err);
+      toast('Could not create the PDF. Check your connection and try again.');
+      throw err;
     });
   }
 
@@ -2423,6 +2453,76 @@ label.fld > span, .fld-label {
     return copyText(text);
   }
 
+  function copySendField(which) {
+    var rec = sheetRecipients();
+    var text = '';
+    var label = 'To';
+    if (which === 'cc') { text = (rec.cc || []).join(', '); label = 'CC'; }
+    else if (which === 'bcc') { text = (rec.bcc || []).join(', '); label = 'BCC'; }
+    else { text = (rec.to || []).join(', '); label = 'To'; }
+    if (!text) {
+      toast('Add a ' + label + ' address first.');
+      return Promise.resolve(false);
+    }
+    return copyText(text).then(function (ok) {
+      toast(ok ? (label + ' copied. Paste into ' + label + '.') : 'Could not copy. The addresses are listed above.');
+      return ok;
+    });
+  }
+
+  function sharePdfFile(file, msg) {
+    var payloads = [
+      { files: [file], title: msg.subject || msg.title, text: msg.body || msg.text },
+      { files: [file], title: msg.subject || msg.title },
+      { files: [file] }
+    ];
+    function tryShare(i) {
+      if (i >= payloads.length) return Promise.resolve(false);
+      var data = payloads[i];
+      try {
+        if (navigator.canShare && !navigator.canShare(data)) return tryShare(i + 1);
+        if (!navigator.share) return Promise.resolve(false);
+        return navigator.share(data).then(function () { return true; }).catch(function (err) {
+          if (err && err.name === 'AbortError') throw err;
+          return tryShare(i + 1);
+        });
+      } catch (e) {
+        return tryShare(i + 1);
+      }
+    }
+    return tryShare(0);
+  }
+
+  function shareFromSheet() {
+    if (!ui.sheet || ui.sheet.type !== 'send-doc') return;
+    var rec = sheetRecipients();
+    var doc = getDoc(ui.sheet.docId) || getDoc(ui.editingId);
+    if (!doc) { closeSheet(); return; }
+    var blob = ui.sheet.pdfBlob;
+    var filename = ui.sheet.pdfName || (doc.number + '.pdf');
+    if (!blob) {
+      toast('Still preparing the PDF — try again in a moment.');
+      return;
+    }
+    var toText = (rec.to || []).join(', ');
+    if (toText) copyText(toText);
+    var file = new File([blob], filename, { type: 'application/pdf' });
+    var msg = emailMessageFor(doc, filename);
+    sharePdfFile(file, msg).then(function (shared) {
+      if (shared) {
+        markSent(doc);
+        closeSheet();
+        render();
+        toast(toText ? 'Addresses copied. Paste into To.' : 'Marked as sent');
+        return;
+      }
+      toast('Sharing is not available. Try again from the Home Screen app, or attach the PDF yourself.');
+    }).catch(function (err) {
+      if (err && err.name === 'AbortError') return;
+      toast('Could not share the PDF. Try again.');
+    });
+  }
+
   function confirmSend(mode) {
     if (!ui.sheet || ui.sheet.type !== 'send-doc') return;
     var rec = sheetRecipients();
@@ -2455,48 +2555,26 @@ label.fld > span, .fld-label {
         openMailto(buildMailtoUrl(rec.to, rec.cc, rec.bcc, msg.subject, msg.body));
         markSent(doc);
         render();
-        toast('PDF saved. Attach it to the email if it is not already there.');
+        toast('Mail is open, but the PDF is not attached. Add the saved file yourself.');
         return blob;
       }
       var file = new File([blob], filename, { type: 'application/pdf' });
-      var addressText = formatAddressList(rec.to || [], rec.cc || [], rec.bcc || []);
-      var copyPromise = addressText ? copyText(addressText) : Promise.resolve(false);
-      return copyPromise.then(function (copied) {
-        var shareAttempt = Promise.resolve(false);
-        if (navigator.canShare) {
-          try {
-            if (navigator.canShare({ files: [file] })) {
-              shareAttempt = navigator.share({ files: [file], title: msg.title, text: msg.text }).then(function () { return true; });
-            }
-          } catch (e) { /* fall through */ }
+      if ((rec.to || []).length) copyText((rec.to || []).join(', '));
+      return sharePdfFile(file, msg).then(function (shared) {
+        if (shared) {
+          markSent(doc);
+          render();
+          toast((rec.to || []).length ? 'Addresses copied. Paste into To.' : 'Marked as sent');
+          return blob;
         }
-        return shareAttempt.then(function (shared) {
-          if (shared) {
-            markSent(doc);
-            render();
-            toast(copied ? 'Marked as sent. Addresses were copied — paste them if Mail is empty.' : 'Marked as sent');
-            return blob;
-          }
-          downloadBlob(blob, filename);
-          if ((rec.to || []).length) {
-            openMailto(buildMailtoUrl(rec.to, rec.cc, rec.bcc, msg.subject, msg.body));
-            markSent(doc);
-            render();
-            toast('PDF saved. Attach it to the email if it is not already there.');
-            return blob;
-          }
-          markSent(doc);
-          render();
-          toast('PDF downloaded');
-          return blob;
-        }).catch(function (err) {
-          if (err && err.name === 'AbortError') return blob;
-          downloadBlob(blob, filename);
-          markSent(doc);
-          render();
-          toast('PDF downloaded');
-          return blob;
-        });
+        downloadBlob(blob, filename);
+        toast('PDF saved. Use Share PDF to attach it, or attach the file yourself.');
+        return blob;
+      }).catch(function (err) {
+        if (err && err.name === 'AbortError') return blob;
+        downloadBlob(blob, filename);
+        toast('PDF downloaded');
+        return blob;
       });
     }).catch(function (err) {
       hideBusy();
@@ -2797,7 +2875,19 @@ label.fld > span, .fld-label {
       return;
     }
     if (act === 'send-share') {
-      confirmSend('share');
+      shareFromSheet();
+      return;
+    }
+    if (act === 'copy-send-to') {
+      copySendField('to');
+      return;
+    }
+    if (act === 'copy-send-cc') {
+      copySendField('cc');
+      return;
+    }
+    if (act === 'copy-send-bcc') {
+      copySendField('bcc');
       return;
     }
     if (act === 'copy-send-emails') {
@@ -3037,7 +3127,10 @@ label.fld > span, .fld-label {
     recipientsForDoc: recipientsForDoc,
     formatAddressList: formatAddressList,
     buildMailtoUrl: buildMailtoUrl,
-    openSendSheet: openSendSheet
+    openSendSheet: openSendSheet,
+    emailMessageFor: emailMessageFor,
+    shareFromSheet: shareFromSheet,
+    copySendField: copySendField
   };
 })();
 
