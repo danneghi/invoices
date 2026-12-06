@@ -316,6 +316,15 @@ label.fld > span, .fld-label {
 .email-copy-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
 .email-copy-row .btn { flex: 1 1 auto; min-width: calc(50% - 8px); }
 .mailto-warn { color: var(--text-dim); font-size: 13px; margin: 8px 0 0; }
+.send-steps { margin: 0 0 14px; padding-left: 20px; color: var(--text-dim); font-size: 13px; }
+.send-steps li { margin: 0 0 5px; }
+.send-subject {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: var(--bg, #f3efe9);
+  border-radius: 10px;
+}
+.send-subject .val { font-weight: 650; overflow-wrap: anywhere; }
 .help-steps { margin: 0; padding-left: 18px; color: var(--text-dim); font-size: 14px; }
 .help-steps li { margin: 0 0 6px; }
 
@@ -2132,8 +2141,18 @@ label.fld > span, .fld-label {
       var sendTo = sh.to || [];
       var sendCc = sh.cc || [];
       var sendBcc = sh.bcc || [];
+      var sendDocObj = getDoc(sh.docId) || getDoc(ui.editingId);
+      var sendSubject = sendDocObj ? emailMessageFor(sendDocObj, (sendDocObj.number || 'invoice') + '.pdf').subject : '';
       inner = '<h2>Send ' + esc(sh.number || 'invoice') + '</h2>' +
-        '<p class="hint" style="margin-top:0">Share PDF attaches the invoice and copies the To addresses. iPhone cannot fill recipients for you — paste them into To. Use Copy CC if you also have CC addresses.</p>' +
+        '<p class="hint" style="margin-top:0">Use Mail, not Yahoo Mail. Yahoo can close the draft or jumble the subject. Mail does not fill in To or the subject — you paste those.</p>' +
+        '<ol class="send-steps">' +
+          '<li>Tap Share PDF and choose Mail.</li>' +
+          '<li>Paste the addresses into To (copied automatically).</li>' +
+          '<li>Tap Copy subject (or type it) and paste it into Subject.</li>' +
+          '<li>Check From.</li>' +
+          '<li>Send.</li>' +
+        '</ol>' +
+        (sendSubject ? '<div class="send-subject"><div class="fld-label">Subject to paste or type</div><div class="val">' + esc(sendSubject) + '</div></div>' : '') +
         '<div class="email-section"><div class="fld-label">To</div>' +
           renderEmailRows(sendTo, 'remove-send-email', 'to') +
           renderEmailAdder('sheet.addTo', 'add-send-email', 'to', sh.addTo, 'name@email.com') +
@@ -2154,7 +2173,7 @@ label.fld > span, .fld-label {
           '<button type="button" class="btn secondary small" data-act="copy-send-subject">Copy subject</button>' +
         '</div>' +
         '<button class="btn block" data-act="send-share" style="margin-bottom:8px">Share PDF</button>' +
-        '<p class="hint" style="margin:0 0 12px">Addresses are copied when you tap Share PDF. Paste them into To. If the subject is wrong, use Copy subject.</p>' +
+        '<p class="hint" style="margin:0 0 12px">To addresses are copied when you tap Share PDF. Use Copy CC if you have CC addresses. Mail will not fill in the subject for you.</p>' +
         '<button class="btn secondary block" data-act="send-mailto">Open in Mail</button>' +
         '<p class="mailto-warn">Open in Mail fills in the addresses, but the PDF is not attached. You must add it yourself.</p>';
     } else if (sh.type === 'mark-paid') {
@@ -2361,8 +2380,7 @@ label.fld > span, .fld-label {
     var pay = state.settings.paymentNotes ? '\n\n' + state.settings.paymentNotes : '';
     var subject = title + (biz ? ' — ' + biz : '');
     var body = 'Hi' + first + ',\n\nPlease find ' + title + ' attached.\n\nAmount: ' + money(t.total) + pay + '\n\nThank you,' + (biz ? '\n' + biz : '');
-    var shareText = subject ? (subject + '\n\n' + body) : body;
-    return { kind: kind, title: title, subject: subject, body: body, text: body, shareText: shareText };
+    return { kind: kind, title: title, subject: subject, body: body, text: body, shareText: body };
   }
 
   function openSendSheet(doc) {
@@ -2488,9 +2506,10 @@ label.fld > span, .fld-label {
 
   function sharePdfFile(file, msg) {
     var subject = msg.subject || msg.title || '';
-    var shareText = msg.shareText || (subject ? (subject + '\n\n' + (msg.body || msg.text || '')) : (msg.body || msg.text || ''));
+    var shareText = msg.shareText || msg.body || msg.text || '';
     var payloads = [
       { files: [file], title: subject, text: shareText },
+      { files: [file], text: shareText },
       { files: [file], title: subject },
       { files: [file] }
     ];
